@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import { requestAiChat, requestAiSummary, requestAiWeeklyReport } from "../lib/ai-service.js";
 import { requireAppUser } from "../lib/auth.js";
@@ -10,7 +10,8 @@ import {
 } from "../lib/financial-analytics.js";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
-import { isPlaidConfigured } from "../lib/plaid.js";
+import { getPlaidClient, isPlaidConfigured } from "../lib/plaid.js";
+import { getPlaidError, revokeAllPlaidItems } from "../lib/plaid-items.js";
 import { profileUpdateSchema } from "../lib/profile.js";
 import { registerAdvisorAnswerRoutes } from "../modules/chat/advisor-routes.js";
 import { registerAdvisorToolRoutes } from "../modules/chat/tool-routes.js";
@@ -122,6 +123,10 @@ export async function registerRoutes(app: FastifyInstance) {
       return reply;
     }
 
+    if (!(await revokeBankAccess(request, reply, user.id))) {
+      return reply;
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const transactions = await tx.transaction.deleteMany({ where: { userId: user.id } });
       const accounts = await tx.account.deleteMany({ where: { userId: user.id } });
@@ -143,6 +148,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await requireAppUser(request, reply);
 
     if (!user) {
+      return reply;
+    }
+
+    if (!(await revokeBankAccess(request, reply, user.id))) {
       return reply;
     }
 
@@ -811,6 +820,23 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return reply.send({ id, status });
   });
+}
+
+// Deleting our rows alone would leave the access tokens live at Plaid.
+async function revokeBankAccess(request: FastifyRequest, reply: FastifyReply, userId: string) {
+  try {
+    await revokeAllPlaidItems(prisma, userId, (accessToken) =>
+      getPlaidClient().itemRemove({ access_token: accessToken }),
+    );
+    return true;
+  } catch (error) {
+    // Log only the code and message: the raw Plaid error includes the request and its token.
+    request.log.warn({ plaidError: getPlaidError(error) }, "Plaid access revocation failed");
+    reply.status(409).send({
+      error: "Plaid could not disconnect your bank right now, so nothing was deleted. Try again shortly.",
+    });
+    return false;
+  }
 }
 
 function formatCategory(category: string) {

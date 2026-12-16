@@ -12,8 +12,14 @@ import {
 import { persistAnalyticsSnapshot } from "../../lib/analytics-persistence.js";
 import { getPlaidClient, isPlaidConfigured } from "../../lib/plaid.js";
 import { refreshPlaidAccounts } from "../../lib/plaid-account-sync.js";
-import { deleteOwnedPlaidItem } from "../../lib/plaid-items.js";
+import { deleteOwnedPlaidItem, getPlaidError } from "../../lib/plaid-items.js";
 import { prisma } from "../../lib/prisma.js";
+import {
+  decryptToken,
+  encryptToken,
+  isEncryptedToken,
+  isTokenEncryptionConfigured,
+} from "../../lib/token-crypto.js";
 
 const exchangeTokenSchema = z.object({
   publicToken: z.string().min(1),
@@ -126,6 +132,12 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
       });
     }
 
+    if (!isTokenEncryptionConfigured()) {
+      return reply.status(503).send({
+        error: "Bank connections are disabled until PLAID_TOKEN_ENCRYPTION_KEY is set on the backend.",
+      });
+    }
+
     const plaid = getPlaidClient();
     const response = await plaid.linkTokenCreate({
       client_name: "WealthLens",
@@ -157,6 +169,12 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
       return reply.status(501).send({ error: "Plaid is not configured" });
     }
 
+    if (!isTokenEncryptionConfigured()) {
+      return reply.status(503).send({
+        error: "Bank connections are disabled until PLAID_TOKEN_ENCRYPTION_KEY is set on the backend.",
+      });
+    }
+
     const payload = exchangeTokenSchema.parse(request.body);
     const plaid = getPlaidClient();
     const exchange = await plaid.itemPublicTokenExchange({
@@ -169,16 +187,17 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
       access_token: accessToken,
     });
 
+    const storedToken = encryptToken(accessToken, plaidItemId);
     const plaidItem = await prisma.plaidItem.upsert({
       where: { plaidItemId },
       create: {
         userId: user.id,
         plaidItemId,
-        accessToken,
+        accessToken: storedToken,
         institutionName: payload.institutionName ?? "Connected institution",
       },
       update: {
-        accessToken,
+        accessToken: storedToken,
         institutionName: payload.institutionName ?? "Connected institution",
       },
     });
@@ -245,10 +264,29 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
     const syncedAt = new Date();
 
     for (const plaidItem of plaidItems) {
+      let accessToken: string;
+
+      try {
+        accessToken = decryptToken(plaidItem.accessToken, plaidItem.plaidItemId);
+      } catch (error) {
+        request.log.error({ error, plaidItemId: plaidItem.id }, "Plaid access token could not be decrypted");
+
+        return reply.status(409).send({
+          error: "The stored bank connection cannot be read. Check PLAID_TOKEN_ENCRYPTION_KEY on the backend.",
+        });
+      }
+
+      if (!isEncryptedToken(plaidItem.accessToken) && isTokenEncryptionConfigured()) {
+        await prisma.plaidItem.update({
+          where: { id: plaidItem.id },
+          data: { accessToken: encryptToken(accessToken, plaidItem.plaidItemId) },
+        });
+      }
+
       try {
         refreshedAccountsCount += await refreshPlaidAccounts({
           store: prisma,
-          item: plaidItem,
+          item: { ...plaidItem, accessToken },
           fetchAccounts: async (accessToken) => {
             const response = await plaid.accountsGet({ access_token: accessToken });
             return response.data.accounts;
@@ -284,7 +322,7 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
 
         try {
           response = await plaid.transactionsSync({
-            access_token: plaidItem.accessToken,
+            access_token: accessToken,
             cursor,
             count: 100,
           });
@@ -468,13 +506,4 @@ async function runInChunks<T>(items: T[], size: number, task: (item: T) => Promi
     const chunk = items.slice(index, index + size);
     await Promise.all(chunk.map(task));
   }
-}
-
-function getPlaidError(error: unknown) {
-  const responseData = (error as { response?: { data?: { error_code?: string; error_message?: string } } }).response?.data;
-
-  return {
-    code: responseData?.error_code ?? "UNKNOWN_PLAID_ERROR",
-    message: responseData?.error_message ?? (error instanceof Error ? error.message : "Unknown Plaid error"),
-  };
 }

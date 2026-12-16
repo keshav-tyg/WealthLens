@@ -21,6 +21,11 @@ const envSchema = z.object({
   PLAID_SECRET: z.string().optional(),
   PLAID_ENV: z.enum(["sandbox", "development", "production"]).default("sandbox"),
   ADVISOR_TOOL_SECRET: z.string().min(32),
+  // Encrypts Plaid access tokens at rest. Without it no new bank can be connected.
+  PLAID_TOKEN_ENCRYPTION_KEY: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hex characters (openssl rand -hex 32)").optional(),
+  ),
 });
 
 export const env = envSchema.parse(process.env);

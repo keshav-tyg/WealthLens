@@ -1,6 +1,7 @@
 import type { Account, Transaction } from "@prisma/client";
 
 import { env } from "../config/env.js";
+import { signAnalyticsJwt } from "./advisor-tool-jwt.js";
 
 type AiSummaryResponse = {
   score?: {
@@ -74,6 +75,10 @@ export async function fetchAiService(
   }
 }
 
+function analyticsHeaders() {
+  return { "Content-Type": "application/json", Authorization: `Bearer ${signAnalyticsJwt()}` };
+}
+
 export async function requestAiSummary({
   accounts,
   transactions,
@@ -95,7 +100,7 @@ export async function requestAiSummary({
   try {
     const response = await fetchAiService("/analytics/summary", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: analyticsHeaders(),
       body: JSON.stringify({
         ...buildAnalyticsPayload({
           accounts,
@@ -144,7 +149,7 @@ export async function requestAiChat({
   try {
     const response = await fetchAiService("/analytics/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: analyticsHeaders(),
       body: JSON.stringify({
         question,
         ...buildAnalyticsPayload({
@@ -192,7 +197,7 @@ export async function requestAiWeeklyReport({
   try {
     const response = await fetchAiService("/analytics/report", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: analyticsHeaders(),
       body: JSON.stringify(
         buildAnalyticsPayload({
           accounts,

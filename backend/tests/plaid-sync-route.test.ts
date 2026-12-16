@@ -153,8 +153,8 @@ const mocks = vi.hoisted(() => {
       findMany: vi.fn(async ({ where }: { where: { userId?: string } }) =>
         plaidItems.filter((item) => !where.userId || item.userId === where.userId),
       ),
-      update: vi.fn(async () => {
-        events.push("transaction-sync-complete");
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        events.push("transactionsCursor" in data ? "transaction-sync-complete" : "token-encrypted");
         return plaidItems[0];
       }),
     },
@@ -261,6 +261,7 @@ vi.mock("../src/lib/ai-service.js", () => ({
   requestAiWeeklyReport: vi.fn(),
 }));
 
+import { decryptToken } from "../src/lib/token-crypto.js";
 import { registerPlaidRoutes } from "../src/modules/plaid/routes.js";
 import { registerRoutes } from "../src/routes/index.js";
 
@@ -294,6 +295,12 @@ describe("authenticated Plaid sync route", () => {
       mocks.events.indexOf("analytics-persistence"),
     );
     expect(mocks.accounts[0].lastSyncedAt?.toISOString()).toBe(syncBody.syncedAt);
+
+    const tokenUpdate = mocks.prisma.plaidItem.update.mock.calls[0][0] as unknown as {
+      data: { accessToken: string };
+    };
+    expect(tokenUpdate.data.accessToken).toMatch(/^enc:v1:/);
+    expect(decryptToken(tokenUpdate.data.accessToken, "plaid-item-1")).toBe("access-1");
 
     const overviewResponse = await app.inject({ method: "GET", url: "/api/dashboard/overview" });
 

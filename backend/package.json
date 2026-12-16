@@ -12,7 +12,8 @@
     "test": "vitest run",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "tokens:encrypt": "tsx src/scripts/encrypt-plaid-tokens.ts"
   },
   "keywords": [
     "wealthlens",
@@ -39,6 +40,6 @@
     "prisma": "^6.19.3",
     "tsx": "^4.22.3",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   }
 }

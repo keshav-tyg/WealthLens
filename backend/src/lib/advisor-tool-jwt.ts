@@ -3,6 +3,8 @@ import { env } from "../config/env.js";
 
 const ISSUER = "wealthlens-backend";
 const AUDIENCE = "wealthlens-ai-service";
+// Separate audience so an analytics token cannot be used to read user data.
+const ANALYTICS_AUDIENCE = "wealthlens-analytics";
 const MAX_TTL_SECONDS = 120;
 
 export function signAdvisorToolJwt({
@@ -18,6 +20,15 @@ export function signAdvisorToolJwt({
     issuer: ISSUER,
     audience: AUDIENCE,
     expiresIn: clampedTtl,
+  });
+}
+
+export function signAnalyticsJwt(): string {
+  return jwt.sign({ sub: "backend" }, env.ADVISOR_TOOL_SECRET, {
+    algorithm: "HS256",
+    issuer: ISSUER,
+    audience: ANALYTICS_AUDIENCE,
+    expiresIn: MAX_TTL_SECONDS,
   });
 }
 

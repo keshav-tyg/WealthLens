@@ -180,13 +180,15 @@ WealthLens needs local env files for three services.
 - `DATABASE_URL` — Postgres (Neon works; must have the `vector` extension enabled)
 - Plaid client id + secret
 - `AI_SERVICE_URL` — where the FastAPI service is reachable
-- `ADVISOR_TOOL_SECRET` — 32+ byte hex secret used to sign short-lived tool JWTs (generate with `openssl rand -hex 32`)
+- `ADVISOR_TOOL_SECRET` — 32+ byte hex secret used to sign requests between the backend and AI service (generate with `openssl rand -hex 32`)
+- `PLAID_TOKEN_ENCRYPTION_KEY` — 64-character hex key that encrypts stored Plaid access tokens; required to connect a bank
 
 **AI service** (`ai-service/.env`):
 - `ANTHROPIC_API_KEY` — Claude Haiku for the RAG loop
 - `OPENAI_API_KEY` — `text-embedding-3-small` for chunk + query embeddings
 - `DATABASE_URL` — same Postgres as backend (pgvector reads/writes to `KbDocument` / `KbChunk`)
 - `BACKEND_URL` — where the Fastify service is reachable
+- `ADVISOR_TOOL_SECRET` — same value as the backend
 
 The checked-in `.env.example` files show every required name without exposing secrets. If `ANTHROPIC_API_KEY` is missing, the advisor returns a deterministic fallback message rather than crashing.
 

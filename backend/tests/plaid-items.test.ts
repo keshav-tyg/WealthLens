@@ -6,7 +6,7 @@ describe("deleteOwnedPlaidItem", () => {
   it("deletes an item owned by the user", async () => {
     const prisma = {
       plaidItem: {
-        findFirst: vi.fn().mockResolvedValue({ id: "item-1", accessToken: "access-1" }),
+        findFirst: vi.fn().mockResolvedValue({ id: "item-1", plaidItemId: "plaid-item-1", accessToken: "access-1" }),
         delete: vi.fn().mockResolvedValue({ id: "item-1" }),
       },
     };

@@ -102,12 +102,14 @@ ANTHROPIC_API_KEY=       # Claude Haiku 4.5 for the tool-calling loop
 OPENAI_API_KEY=          # text-embedding-3-small (1536-dim) for chunk + query embeddings
 DATABASE_URL=            # same Postgres as backend; must have the `vector` extension enabled
 BACKEND_URL=http://127.0.0.1:4000   # ai-service calls backend for personal-data tools
+ADVISOR_TOOL_SECRET=     # same value as backend/.env
 ```
 
-Match `ADVISOR_TOOL_SECRET` in `backend/.env`:
+Set the matching secret in `backend/.env`, plus the key that encrypts stored Plaid tokens:
 
 ```bash
 ADVISOR_TOOL_SECRET=     # 32+ byte hex, generate with `openssl rand -hex 32`
+PLAID_TOKEN_ENCRYPTION_KEY=   # separate 64-character hex key, also `openssl rand -hex 32`
 AI_SERVICE_URL=http://127.0.0.1:8000
 ```
 
@@ -235,7 +237,7 @@ curl http://127.0.0.1:4000/health
 
 If the badge on the advisor page says `CLAUDE + RAG`, the RAG loop is active. Verify all four env pairs match:
 
-- `ADVISOR_TOOL_SECRET` — identical string in `backend/.env` and used only by backend (ai-service does not need it).
+- `ADVISOR_TOOL_SECRET` — identical string in `backend/.env` and `ai-service/.env`. If it is missing or different, the AI service rejects every request: the advisor fails and analytics use the TypeScript fallback.
 - `AI_SERVICE_URL` in backend points at the FastAPI URL.
 - `BACKEND_URL` in ai-service points at the Fastify URL.
 - `DATABASE_URL` in both points at the same Postgres (with `vector` extension enabled).

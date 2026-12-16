@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import calendar
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 import os
 import re
 from datetime import datetime, timedelta, timezone
 
+from api.auth import require_analytics_token
 from categorization.service import categorize_merchant
 from forecasting.service import build_forecast
 from insights.service import generate_insights
@@ -14,6 +15,7 @@ from schemas.analytics import AnalyticsRequest, ChatRequest
 from scoring.service import calculate_financial_health_score
 
 router = APIRouter()
+analytics = APIRouter(dependencies=[Depends(require_analytics_token)])
 NOISE_CATEGORIES = {"TRANSFER_OUT", "TRANSFER_IN", "LOAN_PAYMENTS"}
 
 
@@ -22,7 +24,7 @@ def health() -> dict:
     return {"status": "ok", "service": "wealthlens-ai-service", "llm": llm_status()}
 
 
-@router.post("/analytics/score")
+@analytics.post("/analytics/score")
 def score(payload: AnalyticsRequest) -> dict:
     return calculate_financial_health_score(
         payload.monthly_income,
@@ -33,7 +35,7 @@ def score(payload: AnalyticsRequest) -> dict:
     )
 
 
-@router.post("/analytics/forecast")
+@analytics.post("/analytics/forecast")
 def forecast(payload: AnalyticsRequest) -> dict:
     return build_forecast(
         payload.current_balance,
@@ -43,7 +45,7 @@ def forecast(payload: AnalyticsRequest) -> dict:
     )
 
 
-@router.post("/analytics/insights")
+@analytics.post("/analytics/insights")
 def insights(payload: AnalyticsRequest) -> dict:
     transactions = [transaction.model_dump() for transaction in payload.transactions]
     score_data = calculate_financial_health_score(
@@ -57,7 +59,7 @@ def insights(payload: AnalyticsRequest) -> dict:
     return {"data": generate_insights(score_data, forecast_data, transactions)}
 
 
-@router.post("/analytics/summary")
+@analytics.post("/analytics/summary")
 def analytics_summary(payload: AnalyticsRequest) -> dict:
     transactions = [transaction.model_dump() for transaction in payload.transactions]
     score_data = calculate_financial_health_score(
@@ -77,14 +79,14 @@ def analytics_summary(payload: AnalyticsRequest) -> dict:
     }
 
 
-@router.post("/analytics/report")
+@analytics.post("/analytics/report")
 def weekly_report(payload: AnalyticsRequest) -> dict:
     transactions = [transaction.model_dump() for transaction in payload.transactions]
     forecast_data = build_forecast(payload.current_balance, payload.monthly_income, payload.monthly_spending, transactions)
     return build_weekly_report(payload, forecast_data, transactions)
 
 
-@router.post("/analytics/chat")
+@analytics.post("/analytics/chat")
 def chat(payload: ChatRequest) -> dict:
     if os.getenv("LEGACY_ADVISOR", "0") != "1":
         raise HTTPException(status_code=410, detail="legacy advisor removed — use /rag/answer")
@@ -101,7 +103,7 @@ def chat(payload: ChatRequest) -> dict:
     return build_advisor_response(payload.question, payload, score_data, forecast_data, transactions)
 
 
-@router.post("/analytics/categorize")
+@analytics.post("/analytics/categorize")
 def categorize(payload: dict) -> dict:
     return categorize_merchant(payload.get("merchantName", "Unknown"))
 

@@ -109,7 +109,7 @@ describe("api client", () => {
 
     test("uses revalidate cache when no token is supplied", async () => {
       const api = await loadApi("http://api.test");
-      const spy = vi.fn(async () =>
+      const spy = vi.fn<FetchLike>(async () =>
         jsonResponse({
           currentBalance: 0,
           monthlySpending: 0,

@@ -1,7 +1,9 @@
 import type { Account, Transaction } from "@prisma/client";
+import jwt from "jsonwebtoken";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buildAnalyticsPayload, fetchAiService } from "../src/lib/ai-service.js";
+import { verifyAdvisorToolJwt } from "../src/lib/advisor-tool-jwt.js";
+import { buildAnalyticsPayload, fetchAiService, requestAiSummary } from "../src/lib/ai-service.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -21,6 +23,29 @@ describe("fetchAiService", () => {
 
     await expect(fetchAiService("/health", {}, [0])).resolves.toBe(response);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("analytics requests", () => {
+  it("authenticate with a token meant only for analytics", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await requestAiSummary({
+      accounts: [],
+      transactions: [],
+      monthlyIncome: 0,
+      monthlySpending: 0,
+      currentBalance: 0,
+      monthlySubscriptionCost: 0,
+    });
+
+    const headers = fetchMock.mock.lastCall?.[1]?.headers as Record<string, string>;
+    const token = headers.Authorization.replace("Bearer ", "");
+    expect(jwt.verify(token, process.env.ADVISOR_TOOL_SECRET!, { audience: "wealthlens-analytics" })).toMatchObject({
+      iss: "wealthlens-backend",
+    });
+    expect(() => verifyAdvisorToolJwt(token)).toThrow();
   });
 });
 

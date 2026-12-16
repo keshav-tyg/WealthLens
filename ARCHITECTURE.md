@@ -81,6 +81,8 @@ LLM providers by job:
 
 Claude Haiku is invoked after deterministic analytics compute the numeric truth. If `ANTHROPIC_API_KEY` is missing, `/rag/answer` returns a configured fallback message and deterministic analytics keep working. `searchDocs` runs locally in the AI service against pgvector; the five personal-data tools proxy back to the backend over a short-lived HS256 JWT signed with `ADVISOR_TOOL_SECRET`.
 
+Every AI service route except `/health` requires a JWT signed by the backend with that same secret. `/rag/answer` takes the per-user tool JWT; `/analytics/*` takes a separate token with its own audience. Without the secret the AI service rejects requests (503), so the advisor is unavailable and analytics use the TypeScript fallback.
+
 ## Data Flow
 
 ### Plaid Connection
@@ -160,7 +162,7 @@ sequenceDiagram
 Core Prisma models:
 
 - `User` - Clerk-linked application user
-- `PlaidItem` - Plaid item and encrypted access-token boundary for MVP
+- `PlaidItem` - Plaid item; `accessToken` is encrypted with AES-256-GCM (`lib/token-crypto.ts`, `PLAID_TOKEN_ENCRYPTION_KEY`)
 - `Account` - Plaid account metadata and balances
 - `Transaction` - normalized transaction history; `categoryOverridden` marks user-edited categories, which Plaid sync keeps
 - `Subscription` - recurring merchant estimates

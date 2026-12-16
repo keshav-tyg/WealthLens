@@ -40,10 +40,11 @@ PLAID_ENV=sandbox
 ANTHROPIC_API_KEY=
 OPENAI_API_KEY=
 ADVISOR_TOOL_SECRET=
+PLAID_TOKEN_ENCRYPTION_KEY=
 PYTHON_VERSION=3.11.9
 ```
 
-Do not set `AI_SERVICE_URL` in this combined setup. The start script points the backend to the internal Python service automatically.
+Do not set `AI_SERVICE_URL` or `BACKEND_URL` in this combined setup. The start script points the backend and the internal Python service at each other automatically.
 
 The public Render URL will be the backend API URL. The Python service runs privately inside the same instance.
 
@@ -67,7 +68,8 @@ Create:
 - A Plaid sandbox app
 - An Anthropic API key (Claude Haiku 4.5)
 - An OpenAI API key (`text-embedding-3-small`)
-- A 32+ byte hex `ADVISOR_TOOL_SECRET` shared between backend and (only) backend
+- A 32+ byte hex `ADVISOR_TOOL_SECRET` shared by the backend and AI service
+- A separate 64-character hex `PLAID_TOKEN_ENCRYPTION_KEY` for the backend (back it up; losing it means reconnecting every bank)
 - A backend hosting service
 - An AI service hosting service
 - A Vercel project for `frontend`
@@ -89,6 +91,7 @@ PLAID_SECRET=
 PLAID_ENV=sandbox
 AI_SERVICE_URL=https://your-ai-service-host
 ADVISOR_TOOL_SECRET=       # 32+ byte hex, generate with `openssl rand -hex 32`
+PLAID_TOKEN_ENCRYPTION_KEY=  # 64 hex chars, generate separately with `openssl rand -hex 32`
 ```
 
 Before first deploy, enable pgvector on the Neon database (Neon SQL editor):
@@ -121,6 +124,13 @@ ANTHROPIC_API_KEY=
 OPENAI_API_KEY=
 DATABASE_URL=              # same Neon URL the backend uses
 BACKEND_URL=https://your-backend-host
+ADVISOR_TOOL_SECRET=       # same value as the backend
+```
+
+To encrypt Plaid tokens saved by older versions, run this once with the backend environment set (syncing a bank also does it):
+
+```bash
+npm run tokens:encrypt --workspace backend
 ```
 
 Seed the corpus once after the pgvector migration lands (from a shell with `DATABASE_URL` + `OPENAI_API_KEY` set):
