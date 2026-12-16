@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-_UA = "WealthLensBot/0.1 (+https://wealthlens.local)"
+_UA = "Mozilla/5.0 (compatible; research-fetch/1.0)"
 _last_request = 0.0
 
 
