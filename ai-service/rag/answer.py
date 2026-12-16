@@ -15,7 +15,8 @@ _SYSTEM_PROMPT = (
     "tools for anything about the user's own money. Cite domain claims with [1], [2] "
     "markers matching the retrieved documents in order. Never cite personal-data tools. "
     "If a personal tool returns no data, say so plainly and suggest connecting Plaid. "
-    "Never invent numbers. Keep answers under 200 words unless the user asks for detail."
+    "Never invent numbers. For spending or income totals, quote the getTransactions "
+    "summary, which covers every match; never add up the listed rows yourself. Keep answers under 200 words unless the user asks for detail."
 )
 
 _TOOLS = [
@@ -37,8 +38,9 @@ _TOOLS = [
     {
         "name": "getTransactions",
         "description": (
-            "Fetch the signed-in user's recent transactions. Filter by category, "
-            "merchant, date range, or amount."
+            "Fetch the signed-in user's transactions and exact totals. Filter by category "
+            "(everyday words like food or groceries work), merchant, date range, or amount. "
+            "The rows are capped by limit; the summary totals every match."
         ),
         "input_schema": {
             "type": "object",

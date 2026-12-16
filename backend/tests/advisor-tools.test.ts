@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const prisma = vi.hoisted(() => ({
   account: { findMany: vi.fn() },
-  transaction: { findMany: vi.fn() },
+  transaction: { findMany: vi.fn(), groupBy: vi.fn() },
   forecast: { findFirst: vi.fn(async () => null) },
 }));
 
@@ -50,6 +50,10 @@ afterEach(() => {
 });
 
 describe("getRecentTransactionsForUser", () => {
+  beforeEach(() => {
+    prisma.transaction.groupBy.mockReset().mockResolvedValue([]);
+  });
+
   it("applies both ends of the date and amount ranges", async () => {
     prisma.transaction.findMany.mockResolvedValueOnce([]);
 
@@ -65,6 +69,96 @@ describe("getRecentTransactionsForUser", () => {
       occurredAt: { gte: new Date("2026-11-01"), lte: new Date("2026-11-30") },
       amount: { gte: 10, lte: 50 },
     });
+  });
+});
+
+describe("getRecentTransactionsForUser totals", () => {
+  const categories = [
+    { categoryPrimary: "FOOD_AND_DRINK", categoryDetailed: "FOOD_AND_DRINK_GROCERIES" },
+    { categoryPrimary: "FOOD_AND_DRINK", categoryDetailed: "FOOD_AND_DRINK_RESTAURANT" },
+    { categoryPrimary: "PERSONAL_CARE", categoryDetailed: "PERSONAL_CARE_HAIR_AND_BEAUTY" },
+  ];
+
+  // First findMany lists the user's categories, the second returns the rows.
+  function mockCategoryLookup() {
+    prisma.transaction.findMany.mockResolvedValueOnce(categories).mockResolvedValueOnce([]);
+  }
+
+  beforeEach(() => {
+    prisma.transaction.groupBy.mockReset().mockResolvedValue([]);
+  });
+
+  it("totals every match, not only the returned rows", async () => {
+    prisma.transaction.findMany.mockResolvedValueOnce([transaction("2026-12-10", 10, "outflow")]);
+    prisma.transaction.groupBy.mockResolvedValueOnce([
+      { direction: "outflow", categoryPrimary: "FOOD_AND_DRINK", _sum: { amount: 900.5 }, _count: { _all: 80 } },
+      { direction: "outflow", categoryPrimary: "TRAVEL", _sum: { amount: 99.5 }, _count: { _all: 2 } },
+      { direction: "outflow", categoryPrimary: "LOAN_PAYMENTS", _sum: { amount: 400 }, _count: { _all: 1 } },
+      { direction: "inflow", categoryPrimary: "INCOME", _sum: { amount: 3000 }, _count: { _all: 1 } },
+      { direction: "inflow", categoryPrimary: "TRANSFER_IN", _sum: { amount: 50 }, _count: { _all: 1 } },
+    ]);
+
+    const result = await getRecentTransactionsForUser("u_1", { limit: 1 });
+
+    expect(result.transactions).toHaveLength(1);
+    expect(result.summary).toEqual({
+      matchedCount: 85,
+      returnedCount: 1,
+      spending: 1000,
+      income: 3000,
+      transfersAndLoanPaymentsOut: 400,
+      transfersIn: 50,
+      spendingByCategory: [
+        { category: "FOOD_AND_DRINK", amount: 900.5, count: 80 },
+        { category: "TRAVEL", amount: 99.5, count: 2 },
+      ],
+    });
+    expect(prisma.transaction.groupBy.mock.lastCall?.[0].where).toEqual(
+      prisma.transaction.findMany.mock.lastCall?.[0].where,
+    );
+  });
+
+  it.each(["food", "Food and Drink", "FOOD_AND_DRINK"])("matches %j to the broad category", async (category) => {
+    mockCategoryLookup();
+    await getRecentTransactionsForUser("u_1", { category });
+
+    expect(prisma.transaction.groupBy.mock.lastCall?.[0].where.AND).toEqual([
+      { categoryPrimary: { in: ["FOOD_AND_DRINK"] } },
+    ]);
+  });
+
+  it.each([
+    ["groceries", "FOOD_AND_DRINK_GROCERIES"],
+    ["restaurants", "FOOD_AND_DRINK_RESTAURANT"],
+  ])("matches %j to a detailed category, skipping rows the user recategorized", async (category, detailed) => {
+    mockCategoryLookup();
+    await getRecentTransactionsForUser("u_1", { category });
+
+    expect(prisma.transaction.groupBy.mock.lastCall?.[0].where.AND).toEqual([
+      { categoryDetailed: { in: [detailed] }, categoryOverridden: false },
+    ]);
+  });
+
+  it("lists the user's categories instead of reporting zero when nothing matches", async () => {
+    prisma.transaction.findMany.mockResolvedValueOnce(categories);
+    const result = await getRecentTransactionsForUser("u_1", { category: "car" });
+
+    expect(result.summary).toBeNull();
+    expect(result.availableCategories).toEqual(["FOOD_AND_DRINK", "PERSONAL_CARE"]);
+  });
+
+  it("finds a merchant by description when Plaid gives no merchant name", async () => {
+    prisma.transaction.findMany.mockResolvedValueOnce([]);
+    await getRecentTransactionsForUser("u_1", { merchant: "uber" });
+
+    expect(prisma.transaction.groupBy.mock.lastCall?.[0].where.AND).toEqual([
+      {
+        OR: [
+          { merchantName: { contains: "uber", mode: "insensitive" } },
+          { merchantName: null, description: { contains: "uber", mode: "insensitive" } },
+        ],
+      },
+    ]);
   });
 });
 

@@ -1,7 +1,8 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "./prisma.js";
-import { balanceAsOf, summarizeDashboard } from "./financial-analytics.js";
+import { balanceAsOf, isInternalTransferCategory, summarizeDashboard } from "./financial-analytics.js";
 
 export const transactionQuerySchema = z.object({
   category: z.string().optional(),
@@ -15,60 +16,184 @@ export const transactionQuerySchema = z.object({
 
 export type TransactionQuery = z.infer<typeof transactionQuerySchema>;
 
+type AdvisorTransactions = {
+  transactions: Array<{
+    id: string;
+    date: string;
+    merchant: string;
+    category: string | null;
+    amount: number;
+    direction: string;
+  }>;
+  // Covers every match, while `transactions` is capped by the limit.
+  summary: {
+    matchedCount: number;
+    returnedCount: number;
+    spending: number;
+    income: number;
+    transfersAndLoanPaymentsOut: number;
+    transfersIn: number;
+    spendingByCategory: Array<{ category: string; amount: number; count: number }>;
+  } | null;
+  availableCategories?: string[];
+  note?: string;
+};
+
 // Note: the Prisma `Transaction` model stores the transaction date as
 // `occurredAt` (not `date`) and has no separate `category` field beyond
-// `categoryPrimary`. The query below is written against the actual schema
-// (backend/prisma/schema.prisma); the returned shape still matches the
-// `{ id, date, merchant, category, amount, direction }` contract.
+// `categoryPrimary` / `categoryDetailed`.
 export async function getRecentTransactionsForUser(
   userId: string,
   args: Record<string, unknown>,
-) {
+): Promise<AdvisorTransactions> {
   const q = transactionQuerySchema.parse(args);
   const limit = Math.min(q.limit ?? 50, 200);
-  const rows = await prisma.transaction.findMany({
-    where: {
-      userId,
-      ...(q.category ? { categoryPrimary: q.category } : {}),
-      ...(q.merchant ? { merchantName: { contains: q.merchant, mode: "insensitive" } } : {}),
-      // Each range must be one object: two spreads of the same key would drop the first.
-      ...(q.startDate || q.endDate
-        ? {
-            occurredAt: {
-              ...(q.startDate ? { gte: new Date(q.startDate) } : {}),
-              ...(q.endDate ? { lte: new Date(q.endDate) } : {}),
-            },
-          }
-        : {}),
-      ...(q.minAmount !== undefined || q.maxAmount !== undefined
-        ? {
-            amount: {
-              ...(q.minAmount !== undefined ? { gte: q.minAmount } : {}),
-              ...(q.maxAmount !== undefined ? { lte: q.maxAmount } : {}),
-            },
-          }
-        : {}),
-    },
-    orderBy: { occurredAt: "desc" },
-    take: limit,
-    select: {
-      id: true,
-      occurredAt: true,
-      merchantName: true,
-      description: true,
-      categoryPrimary: true,
-      amount: true,
-      direction: true,
-    },
-  });
-  return rows.map((r) => ({
-    id: r.id,
-    date: r.occurredAt?.toISOString().slice(0, 10),
-    merchant: r.merchantName ?? r.description,
-    category: r.categoryPrimary,
-    amount: Number(r.amount),
-    direction: r.direction,
+  const conditions: Prisma.TransactionWhereInput[] = [];
+
+  if (q.category) {
+    const match = await matchCategory(userId, q.category);
+
+    if (!match.condition) {
+      return {
+        transactions: [],
+        summary: null,
+        availableCategories: match.available,
+        note: `No category matches "${q.category}". Retry with one of availableCategories, or filter by merchant.`,
+      };
+    }
+    conditions.push(match.condition);
+  }
+
+  if (q.merchant) {
+    const contains = { contains: q.merchant, mode: "insensitive" as const };
+    conditions.push({ OR: [{ merchantName: contains }, { merchantName: null, description: contains }] });
+  }
+
+  const where: Prisma.TransactionWhereInput = {
+    userId,
+    ...(conditions.length ? { AND: conditions } : {}),
+    // Each range must be one object: two spreads of the same key would drop the first.
+    ...(q.startDate || q.endDate
+      ? {
+          occurredAt: {
+            ...(q.startDate ? { gte: new Date(q.startDate) } : {}),
+            ...(q.endDate ? { lte: new Date(q.endDate) } : {}),
+          },
+        }
+      : {}),
+    ...(q.minAmount !== undefined || q.maxAmount !== undefined
+      ? {
+          amount: {
+            ...(q.minAmount !== undefined ? { gte: q.minAmount } : {}),
+            ...(q.maxAmount !== undefined ? { lte: q.maxAmount } : {}),
+          },
+        }
+      : {}),
+  };
+
+  const [rows, groups] = await Promise.all([
+    prisma.transaction.findMany({
+      where,
+      orderBy: { occurredAt: "desc" },
+      take: limit,
+      select: {
+        id: true,
+        occurredAt: true,
+        merchantName: true,
+        description: true,
+        categoryPrimary: true,
+        amount: true,
+        direction: true,
+      },
+    }),
+    prisma.transaction.groupBy({
+      by: ["direction", "categoryPrimary"],
+      where,
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const totals = groups.map((group) => ({
+    category: group.categoryPrimary ?? "UNCATEGORIZED",
+    outflow: group.direction === "outflow",
+    transfer: isInternalTransferCategory(group.categoryPrimary),
+    amount: Number(group._sum.amount ?? 0),
+    count: group._count._all,
   }));
+  const sumWhere = (outflow: boolean, transfer: boolean) =>
+    roundCents(
+      totals
+        .filter((total) => total.outflow === outflow && total.transfer === transfer)
+        .reduce((sum, total) => sum + total.amount, 0),
+    );
+
+  return {
+    transactions: rows.map((r) => ({
+      id: r.id,
+      date: r.occurredAt.toISOString().slice(0, 10),
+      merchant: r.merchantName ?? r.description,
+      category: r.categoryPrimary,
+      amount: Number(r.amount),
+      direction: r.direction,
+    })),
+    summary: {
+      matchedCount: totals.reduce((sum, total) => sum + total.count, 0),
+      returnedCount: rows.length,
+      spending: sumWhere(true, false),
+      income: sumWhere(false, false),
+      transfersAndLoanPaymentsOut: sumWhere(true, true),
+      transfersIn: sumWhere(false, true),
+      spendingByCategory: totals
+        .filter((total) => total.outflow && !total.transfer)
+        .sort((a, b) => b.amount - a.amount)
+        .map(({ category, amount, count }) => ({ category, amount: roundCents(amount), count })),
+    },
+  };
+}
+
+// "Food and drink" -> FOOD, DRINK. Trailing S is dropped so "restaurants"
+// matches FOOD_AND_DRINK_RESTAURANT.
+function categoryWords(category: string) {
+  return category
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter((word) => word && word !== "AND")
+    .map((word) => word.replace(/S$/, ""));
+}
+
+// Maps everyday wording onto the user's own Plaid categories. Whole words only,
+// so "car" does not match PERSONAL_CARE. Broad categories win over detailed ones.
+async function matchCategory(
+  userId: string,
+  requested: string,
+): Promise<{ condition?: Prisma.TransactionWhereInput; available: string[] }> {
+  const rows = await prisma.transaction.findMany({
+    where: { userId },
+    distinct: ["categoryPrimary", "categoryDetailed"],
+    select: { categoryPrimary: true, categoryDetailed: true },
+  });
+  const unique = (values: Array<string | null>) =>
+    [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
+  const available = unique(rows.map((row) => row.categoryPrimary));
+  const words = categoryWords(requested);
+  const matches = (category: string) => {
+    const candidate = categoryWords(category);
+    return words.length > 0 && words.every((word) => candidate.includes(word));
+  };
+
+  const primary = available.filter(matches);
+  if (primary.length) {
+    return { condition: { categoryPrimary: { in: primary } }, available };
+  }
+
+  const detailed = unique(rows.map((row) => row.categoryDetailed)).filter(matches);
+  if (detailed.length) {
+    // Editing a category leaves Plaid's detailed value behind, so it is stale there.
+    return { condition: { categoryDetailed: { in: detailed }, categoryOverridden: false }, available };
+  }
+
+  return { available };
 }
 
 export async function getSubscriptionsForUser(userId: string) {

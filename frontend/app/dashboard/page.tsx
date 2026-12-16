@@ -5,7 +5,7 @@ import { ChevronRight, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { BalanceHistoryChart } from "@/components/charts/balance-history-chart";
 import { InsightCard } from "@/components/insight-card";
-import { MetricCard, type MetricTone } from "@/components/metric-card";
+import { MetricCard } from "@/components/metric-card";
 import { OnboardingModal } from "@/components/onboarding-modal";
 import { Panel } from "@/components/ui/panel";
 import { getDashboardOverview, getSubscriptions } from "@/lib/api";
@@ -16,21 +16,6 @@ function formatCurrency(value: number) {
     currency: "USD",
     maximumFractionDigits: 0,
   }).format(value);
-}
-
-function formatDelta(amount: number | undefined, percent?: number | null) {
-  if (amount === undefined || amount === null) return undefined;
-  if (percent === undefined || percent === null) {
-    const sign = amount >= 0 ? "+" : "−";
-    const dollars = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Math.abs(amount));
-    return `${sign}$${dollars}`;
-  }
-  return percent >= 0 ? `+${percent}%` : `${percent}%`;
-}
-
-function sparklineFromTrend(trend?: Array<{ balance: number }>): number[] | undefined {
-  if (!trend || trend.length < 2) return undefined;
-  return trend.slice(-7).map((p) => p.balance);
 }
 
 const suggestedPrompts = [
@@ -53,9 +38,7 @@ export default async function DashboardPage() {
     note: s.note,
   }));
 
-  const netWorth = data.currentBalance;
   const cashFlow = data.netCashFlow ?? data.monthlyIncome - data.monthlySpending;
-  const healthScore = data.healthScore ?? 82;
 
   const creditCards = data.creditCards ?? [];
   const upcoming = creditCards.reduce(
@@ -75,16 +58,15 @@ export default async function DashboardPage() {
     };
   });
 
-  const netWorthTrend = sparklineFromTrend(data.balanceTrend);
-  const cashFlowTrend = [10, 12, 11, 15, 16, 18, cashFlow > 0 ? 20 : 8];
-  const scoreTrend = [healthScore - 12, healthScore - 8, healthScore - 5, healthScore - 3, healthScore - 1, healthScore];
-  const billsTrend = [24, 22, 20, 22, 18, 16, 18];
-
-  const cashFlowDelta = formatDelta(cashFlow, data.monthOverMonthChange?.percent);
-  const netWorthDelta = formatDelta(data.monthOverMonthChange?.amount, data.monthOverMonthChange?.percent);
-
-  const cashFlowTone: MetricTone = cashFlow >= 0 ? "positive" : "negative";
-  const netWorthTone: MetricTone = (data.monthOverMonthChange?.amount ?? 0) >= 0 ? "positive" : "negative";
+  const netWorthDetails = data.netWorthBreakdown
+    ? [
+        { primary: "Cash", value: formatCurrency(data.netWorthBreakdown.cash) },
+        ...(data.netWorthBreakdown.otherAssets
+          ? [{ primary: "Investments and other", value: formatCurrency(data.netWorthBreakdown.otherAssets) }]
+          : []),
+        { primary: "Cards and loans", value: formatCurrency(-data.netWorthBreakdown.debt) },
+      ]
+    : undefined;
 
   return (
     <AppShell
@@ -97,24 +79,17 @@ export default async function DashboardPage() {
       <section className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           label="Net Worth"
-          value={formatCurrency(netWorth)}
-          delta={netWorthDelta}
-          tone={netWorthTone}
-          points={netWorthTrend}
+          value={data.netWorth === undefined ? "—" : formatCurrency(data.netWorth)}
+          detailsLabel="Connected accounts"
+          details={netWorthDetails}
         />
         <MetricCard
           label="Monthly Cash Flow"
           value={formatCurrency(cashFlow)}
-          delta={cashFlowDelta}
-          tone={cashFlowTone}
-          points={cashFlowTrend}
         />
         <MetricCard
           label="Health Score"
-          value={`${healthScore} / 100`}
-          delta={healthScore >= 80 ? "+4 pts" : `${healthScore - 80} pts`}
-          tone="accent"
-          points={scoreTrend}
+          value={data.healthScore === undefined ? "—" : `${data.healthScore} / 100`}
         />
         <MetricCard
           label="Credit Card Bills"
@@ -125,7 +100,6 @@ export default async function DashboardPage() {
               : "No cards"
           }
           tone="warning"
-          points={billsTrend}
           detailsLabel={
             creditCards.length
               ? `View ${creditCards.length} card${creditCards.length === 1 ? "" : "s"}`
@@ -169,8 +143,8 @@ export default async function DashboardPage() {
       </section>
 
       <section className="grid gap-5 xl:grid-cols-2">
-        <SpendingByCategory data={data.spendingBreakdown} />
-        <UpcomingRenewals items={subscriptions.slice(0, 4)} />
+        <SpendingByCategory data={data.spendingBreakdown} total={data.monthlySpending} />
+        <TopSubscriptions items={subscriptions.slice(0, 4)} />
       </section>
 
       <Panel className="p-6">
@@ -198,15 +172,20 @@ export default async function DashboardPage() {
   );
 }
 
-function SpendingByCategory({ data }: { data: Array<{ category: string; amount: number; fill: string }> }) {
-  const total = data.reduce((s, d) => s + d.amount, 0);
+function SpendingByCategory({
+  data,
+  total,
+}: {
+  data: Array<{ category: string; amount: number; fill: string }>;
+  total: number;
+}) {
   const max = Math.max(...data.map((d) => d.amount));
   return (
     <Panel className="p-6">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-950">Spending by category</h2>
-          <p className="mt-0.5 text-xs text-slate-500">This month · {formatCurrency(total)} total</p>
+          <p className="mt-0.5 text-xs text-slate-500">Last 30 days · {formatCurrency(total)} total</p>
         </div>
         <Link href="/transactions" className="text-xs font-semibold text-[var(--color-accent-text)] hover:underline">
           View all
@@ -235,7 +214,7 @@ function SpendingByCategory({ data }: { data: Array<{ category: string; amount: 
   );
 }
 
-function UpcomingRenewals({
+function TopSubscriptions({
   items,
 }: {
   items: Array<{ name: string; monthlyCost: number; note?: string }>;
@@ -244,8 +223,8 @@ function UpcomingRenewals({
     <Panel className="p-6">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-950">Upcoming renewals</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Next 14 days · {items.length} charges</p>
+          <h2 className="text-lg font-semibold text-slate-950">Top subscriptions</h2>
+          <p className="mt-0.5 text-xs text-slate-500">Highest monthly cost</p>
         </div>
         <Link href="/subscriptions" className="text-xs font-semibold text-[var(--color-accent-text)] hover:underline">
           Manage

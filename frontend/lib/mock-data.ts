@@ -1,5 +1,6 @@
 export const overview = {
   currentBalance: 8420.12,
+  netWorth: 8420.12,
   monthlySpending: 3124.81,
   monthlyIncome: 5400,
   savingsRate: 18.6,

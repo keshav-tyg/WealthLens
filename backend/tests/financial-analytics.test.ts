@@ -122,6 +122,23 @@ describe("calculateHealthScore", () => {
 });
 
 describe("summarizeDashboard", () => {
+  it("subtracts card and loan debt from assets in net worth", () => {
+    const money = (value: number) => value as unknown as Account["currentBalance"];
+    const dashboard = summarizeDashboard(
+      [
+        makeAccount({ id: "cash", currentBalance: money(5000) }),
+        makeAccount({ id: "ira", type: "investment", currentBalance: money(20000) }),
+        makeAccount({ id: "card", type: "credit", currentBalance: money(1500.25) }),
+        makeAccount({ id: "car", type: "loan", currentBalance: money(8000) }),
+      ],
+      [],
+    );
+
+    expect(dashboard.currentBalance).toBe(5000);
+    expect(dashboard.netWorth).toBe(15499.75);
+    expect(dashboard.netWorthBreakdown).toEqual({ cash: 5000, otherAssets: 20000, debt: 9500.25 });
+  });
+
   it("sums account balances and derives savings rate from recent activity", () => {
     const now = Date.now();
     const transactions = [

@@ -41,6 +41,8 @@ export type DashboardOverview = {
   monthOverMonthChange?: { amount: number; percent: number } | null;
   balanceTrend?: Array<{ label: string; balance: number }>;
   accountsBreakdown?: Array<{ name: string; mask: string | null; currentBalance: number }>;
+  netWorth?: number;
+  netWorthBreakdown?: { cash: number; otherAssets: number; debt: number };
   creditCardBalance?: number;
   creditCardDetailsAvailable?: boolean;
   creditCards?: Array<{

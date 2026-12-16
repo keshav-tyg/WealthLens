@@ -90,6 +90,14 @@ export function summarizeDashboard(accounts: Account[], transactions: Transactio
   const creditCardBalance = currency(
     creditAccounts.reduce((total, account) => total + Math.max(toNumber(account.currentBalance), 0), 0),
   );
+  const sumBalances = (group: Account[]) =>
+    group.reduce((total, account) => total + toNumber(account.currentBalance), 0);
+  // Plaid reports money owed on credit and loan accounts as a positive balance.
+  const debt = currency(sumBalances(accounts.filter((account) => ["credit", "loan"].includes(account.type))));
+  const otherAssets = currency(
+    sumBalances(accounts.filter((account) => !["depository", "credit", "loan"].includes(account.type))),
+  );
+  const netWorth = currency(currentBalance + otherAssets - debt);
   const creditCards = creditAccounts.map((account) => ({
     name: account.name,
     mask: account.mask,
@@ -253,6 +261,8 @@ export function summarizeDashboard(accounts: Account[], transactions: Transactio
   return {
     currentBalance,
     availableBalance,
+    netWorth,
+    netWorthBreakdown: { cash: currentBalance, otherAssets, debt },
     creditCardBalance,
     creditCards,
     creditCardDetailsAvailable: false,
