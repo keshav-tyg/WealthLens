@@ -16,6 +16,7 @@ flowchart TD
     AI --> Analytics["Pandas + NumPy + Scikit-learn"]
     AI --> Claude["Anthropic Claude Haiku 4.5<br/>(tool-calling loop)"]
     AI --> OpenAI["OpenAI text-embedding-3-small"]
+    AI --> Gemini["Google Gemini<br/>(weekly report narrative)"]
     AI --> Postgres
     Postgres --> KB[("KbDocument / KbChunk<br/>pgvector cosine")]
     Claude -. "personal-data tools via signed JWT" .-> Backend
@@ -35,7 +36,7 @@ The frontend is responsible for the user-facing product:
 - Recharts visualizations
 - Advisor chat interface and report presentation
 
-The frontend talks only to the backend API. It does not call Plaid, PostgreSQL, Anthropic, or OpenAI directly.
+The frontend talks only to the backend API. It does not call Plaid, PostgreSQL, Anthropic, OpenAI, or Gemini directly.
 
 ### Backend
 
@@ -52,6 +53,8 @@ The backend is the trusted application layer:
 - Provides settings controls for sandbox cleanup and Plaid disconnect
 - Falls back to TypeScript analytics if the Python service is unavailable
 
+Route layout: auth and Plaid handlers live in `modules/auth/routes.ts` and `modules/plaid/routes.ts`; advisor handlers live in `modules/chat/` (`advisor-routes.ts`, `tool-routes.ts`). The remaining product, profile, and settings routes are still registered inline in `routes/index.ts`; the other `modules/<domain>/` directories are empty placeholders.
+
 ### AI Service
 
 The Python service owns analytics and AI composition:
@@ -65,6 +68,16 @@ The Python service owns analytics and AI composition:
 - Transaction categorization suggestions
 - RAG advisor loop (Anthropic Claude Haiku 4.5 with six typed tools: `searchDocs`, `getTransactions`, `getSubscriptions`, `getBalance`, `getInsights`, `getForecast`)
 - Knowledge-base ingest pipeline (OpenAI embeddings → pgvector `KbChunk` rows)
+- Weekly report narrative via Google Gemini (`llm/service.py`, `GEMINI_API_KEY`, default model `gemini-2.5-flash`); the same module refines answers on the legacy `/analytics/chat` path
+- Transaction anomaly detection (`anomaly/`, scikit-learn IsolationForest over amount + one-hot category) with an offline evaluation harness (`anomaly/evaluate.py`). Not yet exposed through an API route.
+
+LLM providers by job:
+
+| Job | Provider | Module | Key |
+|-----|----------|--------|-----|
+| RAG advisor (`/rag/answer`) | Anthropic Claude Haiku 4.5 | `rag/answer.py` | `ANTHROPIC_API_KEY` |
+| Knowledge-base embeddings | OpenAI `text-embedding-3-small` | `rag/embed.py` | `OPENAI_API_KEY` |
+| Weekly report summary, legacy chat refinement | Google Gemini | `llm/service.py` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 
 Claude Haiku is invoked after deterministic analytics compute the numeric truth. If `ANTHROPIC_API_KEY` is missing, `/rag/answer` returns a configured fallback message and deterministic analytics keep working. `searchDocs` runs locally in the AI service against pgvector; the five personal-data tools proxy back to the backend over a short-lived HS256 JWT signed with `ADVISOR_TOOL_SECRET`.
 
@@ -155,6 +168,8 @@ Core Prisma models:
 - `Forecast` - forecast snapshots by horizon
 - `Insight` - generated insight cards
 - `ChatHistory` - persisted advisor conversation history
+- `KbDocument` - knowledge-base source document for the RAG advisor
+- `KbChunk` - embedded chunk of a `KbDocument` (pgvector, cosine search)
 
 ## Backend API Surface
 
@@ -169,6 +184,12 @@ Plaid:
 - `POST /api/plaid/link-token`
 - `POST /api/plaid/exchange-public-token`
 - `POST /api/plaid/sync`
+- `DELETE /api/plaid/items/:itemId`
+
+Profile:
+
+- `GET /api/profile`
+- `PATCH /api/profile`
 
 Product:
 
@@ -176,6 +197,8 @@ Product:
 - `GET /api/transactions`
 - `PATCH /api/transactions/:id/category`
 - `GET /api/subscriptions`
+- `POST /api/subscriptions`
+- `PATCH /api/subscriptions/:id`
 - `GET /api/financial-health`
 - `GET /api/forecast`
 - `GET /api/reports/weekly`
@@ -192,6 +215,10 @@ Settings:
 - `GET /api/settings/status`
 - `DELETE /api/settings/plaid-connection`
 - `DELETE /api/settings/sandbox-data`
+
+Ops:
+
+- `GET /health`
 
 ## AI Service API Surface
 
@@ -237,6 +264,7 @@ The LLM receives only a compact context object with calculated facts and is inst
 WealthLens is designed to keep working during local development:
 
 - If `ANTHROPIC_API_KEY` is missing, `/rag/answer` returns a configured fallback message; deterministic analytics keep answering scoring/forecast/insight requests.
+- If `GEMINI_API_KEY` / `GOOGLE_API_KEY` is missing, or the Gemini call fails, the weekly report returns without the LLM narrative (source `python-analytics-v1`); its deterministic cards, insights, and forecast are unchanged.
 - If the pgvector corpus is empty, `searchDocs` returns no hits and the model answers from personal-data tools only (no `[n]` citations).
 - If the AI service is offline, the backend uses TypeScript analytics fallbacks.
 - If Plaid is not configured, the UI shows setup status instead of failing silently.
