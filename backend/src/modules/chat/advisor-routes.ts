@@ -25,12 +25,17 @@ export async function registerAdvisorAnswerRoutes(app: FastifyInstance) {
     }
     const { question, sessionId } = parsed.data;
 
-    const history = await prisma.chatHistory.findMany({
+    // Newest rows first so `take` keeps the recent turns, then back to chronological order.
+    const recent = await prisma.chatHistory.findMany({
       where: { userId: user.id },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
       take: 20,
       select: { role: true, message: true },
     });
+    const chronological = recent.reverse();
+    // The Anthropic API requires the first message to come from the user.
+    const firstUserIndex = chronological.findIndex((turn) => turn.role === "user");
+    const history = firstUserIndex === -1 ? [] : chronological.slice(firstUserIndex);
 
     const plaidReady = (await prisma.plaidItem.count({ where: { userId: user.id } })) > 0;
     const toolContext = { userId: user.id, plaidReady, now: new Date().toISOString() };

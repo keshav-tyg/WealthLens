@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
+import { prisma } from "../src/lib/prisma.js";
 import { registerRoutes } from "../src/routes/index.js";
 
 process.env.ADVISOR_TOOL_SECRET =
@@ -76,5 +77,52 @@ describe("POST /api/advisor/answer", () => {
       payload: { question: "" },
     });
     expect(resp.statusCode).toBe(400);
+  });
+
+  // Applies orderBy/take the way the database would.
+  function seedHistory(rows: Array<{ role: string; message: string }>) {
+    vi.mocked(prisma.chatHistory.findMany).mockImplementationOnce((async (args: {
+      orderBy: { createdAt: "asc" | "desc" };
+      take: number;
+    }) => {
+      const ordered = args.orderBy.createdAt === "desc" ? [...rows].reverse() : rows;
+      return ordered.slice(0, args.take);
+    }) as never);
+  }
+
+  async function askAndCaptureHistory() {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ answer: "ok", sources: [], toolTrace: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const app = await buildApp();
+    const resp = await app.inject({
+      method: "POST",
+      url: "/api/advisor/answer",
+      payload: { question: "And what about next month?" },
+    });
+    expect(resp.statusCode).toBe(200);
+    const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+    return body.history as Array<{ role: string; message: string }>;
+  }
+
+  it("sends the most recent 20 messages in chronological order", async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      message: `m${i}`,
+    }));
+    seedHistory(rows);
+    expect(await askAndCaptureHistory()).toEqual(rows.slice(10));
+  });
+
+  it("never starts the history window on an assistant message", async () => {
+    const rows = Array.from({ length: 31 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      message: `m${i}`,
+    }));
+    seedHistory(rows);
+    expect(await askAndCaptureHistory()).toEqual(rows.slice(12));
   });
 });
