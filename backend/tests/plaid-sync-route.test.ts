@@ -199,10 +199,23 @@ const mocks = vi.hoisted(() => {
         transactionQueries.push(where);
         return { count: 1 };
       }),
-      findMany: vi.fn(async ({ where }: { where: { userId?: string } }) => {
-        transactionQueries.push(where);
-        return transactions.filter((transaction) => !where.userId || transaction.userId === where.userId);
-      }),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { userId?: string; categoryOverridden?: boolean; plaidTransactionId?: { in: string[] } };
+        }) => {
+          transactionQueries.push(where);
+          return transactions.filter(
+            (transaction) =>
+              (!where.userId || transaction.userId === where.userId) &&
+              (where.categoryOverridden === undefined ||
+                transaction.categoryOverridden === where.categoryOverridden) &&
+              (!where.plaidTransactionId ||
+                where.plaidTransactionId.in.includes(transaction.plaidTransactionId as string)),
+          );
+        },
+      ),
     },
   };
 
@@ -219,6 +232,7 @@ const mocks = vi.hoisted(() => {
     prisma,
     requestAiSummary: vi.fn().mockResolvedValue(null),
     transactionQueries,
+    transactions,
     transactionsSync,
   };
 });
@@ -303,6 +317,83 @@ describe("authenticated Plaid sync route", () => {
     );
     expect(mocks.prisma.transaction.deleteMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ userId: "user-1" }) }),
+    );
+  });
+
+  async function buildSyncApp() {
+    const app = Fastify({ logger: false });
+    apps.push(app);
+    await registerPlaidRoutes(app);
+    await registerRoutes(app);
+    return app;
+  }
+
+  function seedOverride(plaidTransactionId: string) {
+    const occurredAt = new Date("2026-07-11");
+    mocks.transactions.splice(0, mocks.transactions.length, {
+      id: "edited",
+      userId: "user-1",
+      accountId: "account-1",
+      plaidTransactionId,
+      merchantName: "Edited",
+      description: "Edited",
+      amount: 25,
+      direction: "outflow",
+      categoryPrimary: "TRAVEL",
+      categoryOverridden: true,
+      occurredAt,
+    });
+  }
+
+  it("marks a category the user edits", async () => {
+    const app = await buildSyncApp();
+    const response = await app.inject({
+      method: "PATCH",
+      url: "/api/transactions/tx-1/category",
+      payload: { categoryPrimary: "TRAVEL" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(mocks.prisma.transaction.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "tx-1", userId: "user-1" },
+      data: { categoryPrimary: "TRAVEL", categoryOverridden: true },
+    });
+  });
+
+  it("keeps an edited category when Plaid modifies the transaction", async () => {
+    seedOverride("tx-modified");
+    const app = await buildSyncApp();
+    expect((await app.inject({ method: "POST", url: "/api/plaid/sync" })).statusCode).toBe(200);
+
+    expect(mocks.prisma.transaction.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ description: "Transit Pass", categoryPrimary: "TRAVEL" }),
+      }),
+    );
+  });
+
+  it("keeps an edited category when Plaid sends the transaction again", async () => {
+    seedOverride("tx-added");
+    const app = await buildSyncApp();
+    expect((await app.inject({ method: "POST", url: "/api/plaid/sync" })).statusCode).toBe(200);
+
+    expect(mocks.prisma.transaction.upsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ categoryPrimary: "TRAVEL" }) }),
+    );
+  });
+
+  it("carries an edited category from a pending transaction to its posted version", async () => {
+    seedOverride("tx-pending");
+    const page = await mocks.transactionsSync({ access_token: "access-1" });
+    Object.assign(page.data.added[0], { pending_transaction_id: "tx-pending" });
+    mocks.transactionsSync.mockResolvedValueOnce(page);
+    const app = await buildSyncApp();
+    expect((await app.inject({ method: "POST", url: "/api/plaid/sync" })).statusCode).toBe(200);
+
+    expect(mocks.prisma.transaction.upsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ categoryPrimary: "TRAVEL", categoryOverridden: true }),
+      }),
     );
   });
 });

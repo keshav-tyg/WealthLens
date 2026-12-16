@@ -97,6 +97,7 @@ model Transaction {
   direction          String
   categoryPrimary    String?
   categoryDetailed   String?
+  categoryOverridden Boolean  @default(false)
   isRecurring        Boolean  @default(false)
   occurredAt         DateTime
   pending            Boolean  @default(false)

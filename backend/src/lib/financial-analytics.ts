@@ -34,7 +34,7 @@ function signedFlow(transaction: Transaction) {
   return transaction.direction === "inflow" ? amount : -amount;
 }
 
-function balanceAsOf(currentBalance: number, transactions: Transaction[], boundary: Date) {
+export function balanceAsOf(currentBalance: number, transactions: Transaction[], boundary: Date) {
   const futureFlow = transactions
     .filter((transaction) => transaction.occurredAt > boundary)
     .reduce((total, transaction) => total + signedFlow(transaction), 0);

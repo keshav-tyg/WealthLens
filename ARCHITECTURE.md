@@ -162,7 +162,7 @@ Core Prisma models:
 - `User` - Clerk-linked application user
 - `PlaidItem` - Plaid item and encrypted access-token boundary for MVP
 - `Account` - Plaid account metadata and balances
-- `Transaction` - normalized transaction history
+- `Transaction` - normalized transaction history; `categoryOverridden` marks user-edited categories, which Plaid sync keeps
 - `Subscription` - recurring merchant estimates
 - `FinancialScore` - score snapshots and factors
 - `Forecast` - forecast snapshots by horizon
@@ -267,6 +267,7 @@ WealthLens is designed to keep working during local development:
 - If `GEMINI_API_KEY` / `GOOGLE_API_KEY` is missing, or the Gemini call fails, the weekly report returns without the LLM narrative (source `python-analytics-v1`); its deterministic cards, insights, and forecast are unchanged.
 - If the pgvector corpus is empty, `searchDocs` returns no hits and the model answers from personal-data tools only (no `[n]` citations).
 - If the AI service is offline, the backend uses TypeScript analytics fallbacks.
+- If the backend fails for a signed-in user, the frontend shows an error page (`app/error.tsx`), never demo figures. Demo fallbacks apply only to signed-out visitors or when `NEXT_PUBLIC_API_BASE_URL` is unset.
 - If Plaid is not configured, the UI shows setup status instead of failing silently.
 - Demo mode is public and does not require Clerk or Plaid.
 

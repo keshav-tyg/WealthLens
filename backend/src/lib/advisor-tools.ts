@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { prisma } from "./prisma.js";
-import { summarizeDashboard } from "./financial-analytics.js";
+import { balanceAsOf, summarizeDashboard } from "./financial-analytics.js";
 
 export const transactionQuerySchema = z.object({
   category: z.string().optional(),
@@ -31,10 +31,23 @@ export async function getRecentTransactionsForUser(
       userId,
       ...(q.category ? { categoryPrimary: q.category } : {}),
       ...(q.merchant ? { merchantName: { contains: q.merchant, mode: "insensitive" } } : {}),
-      ...(q.startDate ? { occurredAt: { gte: new Date(q.startDate) } } : {}),
-      ...(q.endDate ? { occurredAt: { lte: new Date(q.endDate) } } : {}),
-      ...(q.minAmount !== undefined ? { amount: { gte: q.minAmount } } : {}),
-      ...(q.maxAmount !== undefined ? { amount: { lte: q.maxAmount } } : {}),
+      // Each range must be one object: two spreads of the same key would drop the first.
+      ...(q.startDate || q.endDate
+        ? {
+            occurredAt: {
+              ...(q.startDate ? { gte: new Date(q.startDate) } : {}),
+              ...(q.endDate ? { lte: new Date(q.endDate) } : {}),
+            },
+          }
+        : {}),
+      ...(q.minAmount !== undefined || q.maxAmount !== undefined
+        ? {
+            amount: {
+              ...(q.minAmount !== undefined ? { gte: q.minAmount } : {}),
+              ...(q.maxAmount !== undefined ? { lte: q.maxAmount } : {}),
+            },
+          }
+        : {}),
     },
     orderBy: { occurredAt: "desc" },
     take: limit,
@@ -81,29 +94,79 @@ export async function getSubscriptionsForUser(userId: string) {
   });
 }
 
-export async function getBalanceForUser(userId: string, args: Record<string, unknown>) {
-  const asOfDate = typeof args.asOfDate === "string"
-    ? args.asOfDate
-    : new Date().toISOString().slice(0, 10);
+const asOfDateSchema = z.string().date();
 
-  const accounts = await prisma.account.findMany({
-    where: { userId },
-  });
-  const transactions = await prisma.transaction.findMany({
-    where: { userId },
-  });
+type AdvisorBalance = {
+  asOfDate: string;
+  totalBalance: number | null;
+  accounts: Array<{ name: string; mask: string | null; balance: number }>;
+  note?: string;
+};
 
-  const overview = summarizeDashboard(accounts, transactions);
+export async function getBalanceForUser(
+  userId: string,
+  args: Record<string, unknown>,
+): Promise<AdvisorBalance> {
+  const today = new Date().toISOString().slice(0, 10);
+  const asOfDate = typeof args.asOfDate === "string" ? args.asOfDate : today;
+  const unavailable = (note: string) => ({ asOfDate, totalBalance: null, accounts: [], note });
+
+  if (!asOfDateSchema.safeParse(asOfDate).success) {
+    return unavailable("asOfDate must be a YYYY-MM-DD date.");
+  }
+  if (asOfDate > today) {
+    return unavailable("That date is in the future. Use getForecast for projected balances.");
+  }
+
+  const [accounts, transactions] = await Promise.all([
+    prisma.account.findMany({ where: { userId } }),
+    prisma.transaction.findMany({ where: { userId } }),
+  ]);
+  const cashAccounts = accounts.filter((account) => account.type === "depository");
+
+  if (!cashAccounts.length) {
+    return unavailable("No cash accounts are connected.");
+  }
+
+  // Past balances are rebuilt by undoing later transactions, so they are only
+  // known as far back as the synced history goes.
+  const cashAccountIds = new Set(cashAccounts.map((account) => account.id));
+  const cashTransactions = transactions.filter((transaction) => cashAccountIds.has(transaction.accountId));
+  const historyStart = cashTransactions
+    .map((transaction) => transaction.occurredAt.toISOString().slice(0, 10))
+    .sort()[0];
+
+  if (asOfDate < today && (!historyStart || asOfDate < historyStart)) {
+    return unavailable(
+      historyStart
+        ? `Synced transaction history only goes back to ${historyStart}.`
+        : "There is no synced transaction history to rebuild a past balance from.",
+    );
+  }
+
+  const endOfDay = new Date(`${asOfDate}T23:59:59.999Z`);
+  const balances = cashAccounts.map((account) => ({
+    name: account.name,
+    mask: account.mask ?? null,
+    balance:
+      asOfDate === today
+        ? Number(account.currentBalance)
+        : balanceAsOf(
+            Number(account.currentBalance),
+            cashTransactions.filter((transaction) => transaction.accountId === account.id),
+            endOfDay,
+          ),
+  }));
 
   return {
     asOfDate,
-    totalBalance: Number(overview.currentBalance ?? 0),
-    accounts: (overview.accountsBreakdown ?? []).map((a) => ({
-      name: a.name,
-      mask: a.mask ?? null,
-      balance: Number(a.currentBalance ?? 0),
-    })),
+    totalBalance: roundCents(balances.reduce((total, account) => total + account.balance, 0)),
+    accounts: balances,
   };
+}
+
+function roundCents(value: number) {
+  return Math.round(value * 100) / 100;
 }
 
 export async function getInsightsForUser(userId: string, args: Record<string, unknown>) {
@@ -123,23 +186,46 @@ export async function getInsightsForUser(userId: string, args: Record<string, un
   }));
 }
 
-export async function getForecastForUser(userId: string, args: Record<string, unknown>) {
-  const horizon = [7, 30, 90].includes(args.horizonDays as number)
+type AdvisorForecast = {
+  horizonDays: number;
+  projectedBalance: number | null;
+  safeToSpend: number | null;
+  points: Array<{ label: string; balance: number }>;
+  note?: string;
+};
+
+export async function getForecastForUser(
+  userId: string,
+  args: Record<string, unknown>,
+): Promise<AdvisorForecast> {
+  const horizonDays = [7, 30, 90].includes(args.horizonDays as number)
     ? (args.horizonDays as number)
     : 30;
 
-  const forecast = await prisma.forecast.findFirst({
-    where: { userId, horizonDays: horizon },
-    orderBy: { generatedAt: "desc" },
-  });
+  // Computed live: persisted snapshots only cover the 90-day horizon and do not
+  // store safe-to-spend.
+  const [accounts, transactions] = await Promise.all([
+    prisma.account.findMany({ where: { userId } }),
+    prisma.transaction.findMany({ where: { userId } }),
+  ]);
 
-  const points = forecast?.data && typeof forecast.data === "object" && "points" in forecast.data
-    ? (forecast.data as { points: Array<{ date: string; balance: number }> }).points
-    : [];
+  if (!accounts.some((account) => account.type === "depository")) {
+    return {
+      horizonDays,
+      projectedBalance: null,
+      safeToSpend: null,
+      points: [],
+      note: "No cash accounts are connected.",
+    };
+  }
+
+  const { forecast, safeToSpend } = summarizeDashboard(accounts, transactions);
+  const horizonIndex = forecast.findIndex((point) => point.label === `Day ${horizonDays}`);
 
   return {
-    horizonDays: horizon,
-    points: points.map((p) => ({ date: p.date, balance: Number(p.balance) })),
-    safeToSpend: Number(forecast?.projectedBalance ?? 0),
+    horizonDays,
+    projectedBalance: forecast[horizonIndex].balance,
+    safeToSpend,
+    points: forecast.slice(0, horizonIndex + 1),
   };
 }

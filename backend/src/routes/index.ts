@@ -691,7 +691,7 @@ export async function registerRoutes(app: FastifyInstance) {
           id,
           userId: user.id,
         },
-        data: { categoryPrimary: normalizeCategory(categoryPrimary) },
+        data: { categoryPrimary: normalizeCategory(categoryPrimary), categoryOverridden: true },
       });
     }
 

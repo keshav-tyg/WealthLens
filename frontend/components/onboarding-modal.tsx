@@ -32,8 +32,13 @@ export function OnboardingModal() {
     }
 
     void (async () => {
-      const profile = await getProfile(await getToken());
-      setOpen(!profile.onboardedAt);
+      try {
+        const profile = await getProfile(await getToken());
+        setOpen(!profile.onboardedAt);
+      } catch {
+        // Without the profile we can't tell whether the user has onboarded. Stay
+        // closed rather than risk overwriting details they already saved.
+      }
     })();
   }, [getToken, isSignedIn]);
 

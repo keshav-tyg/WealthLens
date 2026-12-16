@@ -304,16 +304,38 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
 
         const addable = response.data.added.filter((transaction) => accountIdByPlaidId.has(transaction.account_id));
 
+        // A category the user edited wins over Plaid's. A posted transaction gets
+        // a new id, so also look up the pending transaction it replaces.
+        const overrides = await prisma.transaction.findMany({
+          where: {
+            userId: user.id,
+            categoryOverridden: true,
+            plaidTransactionId: {
+              in: [...addable, ...response.data.modified].flatMap((transaction) =>
+                [transaction.transaction_id, transaction.pending_transaction_id].filter(
+                  (id): id is string => Boolean(id),
+                ),
+              ),
+            },
+          },
+          select: { plaidTransactionId: true, categoryPrimary: true },
+        });
+        const editedCategories = new Map(overrides.map((row) => [row.plaidTransactionId, row.categoryPrimary]));
+
         await runInChunks(addable, 10, async (transaction) => {
           const accountId = accountIdByPlaidId.get(transaction.account_id)!;
           const category = mapTransactionCategory(transaction);
+          const editedCategory =
+            editedCategories.get(transaction.transaction_id) ??
+            editedCategories.get(transaction.pending_transaction_id ?? "");
           const fields = {
             merchantName: transaction.merchant_name,
             description: transaction.name,
             amount: Math.abs(transaction.amount),
             direction: transaction.amount >= 0 ? "outflow" : "inflow",
-            categoryPrimary: category.primary,
+            categoryPrimary: editedCategory ?? category.primary,
             categoryDetailed: category.detailed,
+            ...(editedCategory ? { categoryOverridden: true } : {}),
             occurredAt: new Date(transaction.date),
             pending: transaction.pending,
             raw: toJson(transaction),
@@ -345,7 +367,7 @@ export async function registerPlaidRoutes(app: FastifyInstance) {
               description: transaction.name,
               amount: Math.abs(transaction.amount),
               direction: transaction.amount >= 0 ? "outflow" : "inflow",
-              categoryPrimary: category.primary,
+              categoryPrimary: editedCategories.get(transaction.transaction_id) ?? category.primary,
               categoryDetailed: category.detailed,
               occurredAt: new Date(transaction.date),
               pending: transaction.pending,

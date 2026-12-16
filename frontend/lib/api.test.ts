@@ -47,16 +47,31 @@ describe("api client", () => {
       expect(result.forecast.length).toBeGreaterThan(0);
     });
 
-    test("returns fallback when backend responds non-ok", async () => {
+    test("never shows demo data to a signed-in user when the backend responds non-ok", async () => {
       const api = await loadApi("http://api.test");
       mockFetch(async () => new Response("nope", { status: 500 }));
 
-      const result = await api.getDashboardOverview("token-abc");
+      await expect(api.getDashboardOverview("token-abc")).rejects.toThrow(/500/);
+    });
 
+    test("never shows demo data to a signed-in user when fetch throws", async () => {
+      const api = await loadApi("http://api.test");
+      mockFetch(async () => {
+        throw new Error("network down");
+      });
+
+      await expect(api.getDashboardOverview("token-abc")).rejects.toThrow(/network down/);
+    });
+
+    test("returns fallback for signed-out visitors when the backend responds non-ok", async () => {
+      const api = await loadApi("http://api.test");
+      mockFetch(async () => new Response("nope", { status: 401 }));
+
+      const result = await api.getDashboardOverview();
       expect(result.spendingBreakdown.length).toBeGreaterThan(0);
     });
 
-    test("returns fallback when fetch throws", async () => {
+    test("returns fallback for signed-out visitors when fetch throws", async () => {
       const api = await loadApi("http://api.test");
       mockFetch(async () => {
         throw new Error("network down");

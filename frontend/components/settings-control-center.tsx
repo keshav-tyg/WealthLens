@@ -174,7 +174,11 @@ export function SettingsControlCenter({
     }
 
     void (async () => {
-      setProfile(await getProfile(await getToken()));
+      try {
+        setProfile(await getProfile(await getToken()));
+      } catch {
+        setMessage("Unable to load your employment profile. Refresh the page to try again.");
+      }
     })();
   }, [getToken, isSignedIn]);
 

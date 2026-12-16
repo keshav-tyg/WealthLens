@@ -60,7 +60,7 @@ _TOOLS = [
     },
     {
         "name": "getBalance",
-        "description": "Return the user's current balance, or historical balance on a given date.",
+        "description": "Return the user's current cash balance, or the balance at the end of a past date. A null balance means it is unknown; see note.",
         "input_schema": {
             "type": "object",
             "properties": {"asOfDate": {"type": "string", "format": "date"}},
@@ -76,7 +76,7 @@ _TOOLS = [
     },
     {
         "name": "getForecast",
-        "description": "Return the user's cash-flow forecast for 7d, 30d, or 90d.",
+        "description": "Return the user's projected cash balance in 7, 30, or 90 days, plus how much is safe to spend now.",
         "input_schema": {
             "type": "object",
             "properties": {"horizonDays": {"type": "integer", "enum": [7, 30, 90], "default": 30}},

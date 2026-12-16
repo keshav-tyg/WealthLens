@@ -164,11 +164,17 @@ async function getJson<T>(path: string, fallback: T, token?: string | null): Pro
     });
 
     if (!response.ok) {
-      return fallback;
+      throw new Error(`Request to ${path} failed: ${response.status}`);
     }
 
     return (await response.json()) as T;
-  } catch {
+  } catch (error) {
+    // The fallbacks are demo figures. A signed-in user would read them as their
+    // own money, so surface the failure instead (see app/error.tsx).
+    if (token) {
+      throw error;
+    }
+
     return fallback;
   }
 }
