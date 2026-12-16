@@ -9,6 +9,16 @@ from schemas.rag import RagRequest, RagResponse, SourceOut, ToolTraceEntry
 
 MAX_TOOL_ITERS = 8
 
+# Facts that ingested documents (or the model's own memory) get wrong. Add to this
+# list when a source is found to be out of date.
+_CORRECTIONS = (
+    "These facts override the documents and your own knowledge; state them without a "
+    "citation marker: US stock and ETF trades settle in one business day (T+1) since May "
+    "28, 2024. Employer 401(k) matching contributions must fully vest within 3 years if "
+    "they vest all at once, or 6 years if they vest gradually; the 7-year limit applies "
+    "to traditional pensions. "
+)
+
 _SYSTEM_PROMPT = (
     "You are WealthLens, a personal-finance advisor for the signed-in user. "
     "Use searchDocs for concepts, rules, and how-to guidance. Use the personal-data "
@@ -16,7 +26,12 @@ _SYSTEM_PROMPT = (
     "markers matching the retrieved documents in order. Never cite personal-data tools. "
     "If a personal tool returns no data, say so plainly and suggest connecting Plaid. "
     "Never invent numbers. For spending or income totals, quote the getTransactions "
-    "summary, which covers every match; never add up the listed rows yourself. Keep answers under 200 words unless the user asks for detail."
+    "summary, which covers every match; never add up the listed rows yourself. "
+    "Retrieved documents can be out of date. When an answer relies on a legal or "
+    "regulatory limit, deadline, age, tax figure, or settlement time, give the year the "
+    "document states if it has one, and add one short sentence telling the user to confirm "
+    "the current rule with the agency or their plan. Leave that sentence out when the "
+    "answer has no such detail. " + _CORRECTIONS + "Keep answers under 200 words unless the user asks for detail."
 )
 
 _TOOLS = [
