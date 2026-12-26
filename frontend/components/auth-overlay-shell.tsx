@@ -3,6 +3,7 @@ import Link from "next/link";
 import { X } from "lucide-react";
 
 import Home from "@/app/page";
+import { AuthStatus } from "@/components/auth-status";
 
 export function AuthOverlayShell({ children, label }: { children: ReactNode; label: string }) {
   return (
@@ -22,6 +23,7 @@ export function AuthOverlayShell({ children, label }: { children: ReactNode; lab
           >
             <X className="size-5" aria-hidden="true" />
           </Link>
+          <AuthStatus />
           {children}
         </div>
       </main>
