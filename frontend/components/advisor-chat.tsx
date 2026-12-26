@@ -233,17 +233,9 @@ export function AdvisorChat({ compact = false }: { compact?: boolean }) {
                   </span>
                 ) : null}
                 <div className={compact ? "max-w-[85%]" : "max-w-2xl"}>
-                  {isAssistant && message.sources?.length ? (
-                    <AdvisorMessageView role={message.role} content={message.content} sources={message.sources} />
-                  ) : (
-                    <div
-                      className={
-                        isAssistant
-                          ? `rounded-[24px] border border-slate-200 bg-slate-100 px-5 py-4 text-sm leading-7 text-slate-800`
-                          : `rounded-[24px] bg-blue-600 px-5 py-4 text-sm leading-7 text-white`
-                      }
-                    >
-                      <p>{message.content}</p>
+                  {isAssistant ? (
+                    <>
+                      <AdvisorMessageView role={message.role} content={message.content} sources={message.sources} />
                       {message.dataPoints?.length ? (
                         <div className="mt-4 grid gap-2 sm:grid-cols-2">
                           {message.dataPoints.map((point) => (
@@ -254,11 +246,15 @@ export function AdvisorChat({ compact = false }: { compact?: boolean }) {
                           ))}
                         </div>
                       ) : null}
-                      {isAssistant && message.source ? (
+                      {message.source ? (
                         <div className="mt-4 inline-flex rounded-full bg-[var(--color-accent-soft)] px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] text-[var(--color-accent-text)]">
                           {formatSourceLabel(message.source)}
                         </div>
                       ) : null}
+                    </>
+                  ) : (
+                    <div className="rounded-[24px] bg-blue-600 px-5 py-4 text-sm leading-7 text-white">
+                      <p>{message.content}</p>
                     </div>
                   )}
                 </div>
