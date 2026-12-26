@@ -355,7 +355,7 @@ def build_weekly_report(payload: AnalyticsRequest, forecast_data: dict, transact
             "insights": [
                 {
                     "title": "Weekly report is waiting for data",
-                    "summary": "Connect and sync a Plaid sandbox account to generate spending comparisons and forecast commentary.",
+                    "summary": "Connect and sync a bank account to generate spending comparisons and forecast commentary.",
                     "severity": "low",
                 }
             ],

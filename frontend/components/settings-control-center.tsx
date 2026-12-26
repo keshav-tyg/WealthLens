@@ -245,8 +245,8 @@ export function SettingsControlCenter({
     );
   }
 
-  async function clearSandboxData() {
-    if (!window.confirm("Clear all sandbox financial data, generated insights, forecasts, scores, subscriptions, and advisor history for this user?")) {
+  async function clearFinancialData() {
+    if (!window.confirm("Disconnect your banks and permanently delete your accounts, transactions, insights, forecasts, scores, subscriptions, and advisor history? This cannot be undone.")) {
       return;
     }
 
@@ -254,7 +254,7 @@ export function SettingsControlCenter({
       "clearing",
       "/api/settings/sandbox-data",
       { method: "DELETE" },
-      "Sandbox data cleared for this user.",
+      "Your financial data was cleared.",
       true,
     );
   }
@@ -377,7 +377,7 @@ export function SettingsControlCenter({
               <div>
                 <h2 className="text-xl font-semibold text-slate-950">Data reset</h2>
                 <p className="mt-2 text-sm leading-7 text-slate-600">
-                  Clear the current user’s synced Plaid records, generated analytics artifacts, and advisor chat history.
+                  Disconnect your banks and delete your synced data, generated analytics, and advisor chat history.
                 </p>
               </div>
             </div>
@@ -388,7 +388,7 @@ export function SettingsControlCenter({
               {action === "refreshing" ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
               Refresh status
             </Button>
-            <Button type="button" variant="secondary" onClick={clearSandboxData} disabled={busy} className="gap-2 border-amber-300/20 text-amber-700 hover:bg-amber-300/10">
+            <Button type="button" variant="secondary" onClick={clearFinancialData} disabled={busy} className="gap-2 border-amber-300/20 text-amber-700 hover:bg-amber-300/10">
               {action === "clearing" ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
               Clear financial data
             </Button>
