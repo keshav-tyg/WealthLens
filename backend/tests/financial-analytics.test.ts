@@ -122,6 +122,28 @@ describe("calculateHealthScore", () => {
 });
 
 describe("summarizeDashboard", () => {
+  it("describes high spending without calling the data sandbox or blaming transfers", () => {
+    const dashboard = summarizeDashboard([makeAccount()], [
+      makeTransaction({ direction: "inflow", categoryPrimary: "INCOME", amount: 100 as never }),
+      makeTransaction({ amount: 450 as never }),
+      makeTransaction({ categoryPrimary: "LOAN_PAYMENTS", amount: 5000 as never }),
+    ]);
+    const insight = dashboard.insightHighlights.find(({ id }) => id === "savings-rate");
+    const health = calculateHealthScore({
+      savingsRate: -350,
+      monthlyIncome: 100,
+      monthlySpending: 450,
+      currentBalance: 5000,
+      subscriptionBurden: 0,
+    });
+
+    expect(insight?.title).toBe("Spending is well above income");
+    expect(insight?.summary).toContain("$450");
+    expect(insight?.summary).toContain("$100");
+    expect(insight?.summary).not.toContain("$5,000");
+    expect(JSON.stringify([dashboard, health])).not.toMatch(/sandbox/i);
+  });
+
   it("subtracts card and loan debt from assets in net worth", () => {
     const money = (value: number) => value as unknown as Account["currentBalance"];
     const dashboard = summarizeDashboard(

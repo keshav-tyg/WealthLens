@@ -112,13 +112,10 @@ export function summarizeDashboard(accounts: Account[], transactions: Transactio
   const inflows = recentTransactions.filter((transaction) => transaction.direction === "inflow");
   const flexibleOutflows = outflows.filter((transaction) => !isInternalTransfer(transaction));
   const flexibleInflows = inflows.filter((transaction) => !isInternalTransfer(transaction));
-  const transferOutflows = outflows.filter((transaction) => isInternalTransfer(transaction));
-  const internalTransferTotal = currency(transferOutflows.reduce((total, transaction) => total + toNumber(transaction.amount), 0));
   // Spending and income exclude internal transfers (own-account moves, loan
   // payments) so they reflect real cash flow rather than money shuffled between
-  // accounts. Plaid sandbox data is heavy with these transfers, which otherwise
-  // pushed monthlySpending far above income and forced the savings rate to its
-  // -100% display cap.
+  // accounts. Counting them would push monthlySpending far above income and
+  // force the savings rate to its -100% display cap.
   const monthlySpending = currency(flexibleOutflows.reduce((total, transaction) => total + toNumber(transaction.amount), 0));
   const monthlyIncome = currency(flexibleInflows.reduce((total, transaction) => total + toNumber(transaction.amount), 0));
   const savingsRate = monthlyIncome > 0 ? currency(((monthlyIncome - monthlySpending) / monthlyIncome) * 100) : 0;
@@ -247,10 +244,10 @@ export function summarizeDashboard(accounts: Account[], transactions: Transactio
     },
     {
       id: "savings-rate",
-      title: isOutflowHeavy ? "Sandbox data is outflow-heavy" : `Savings rate is ${formatPercent(savingsRate)}`,
+      title: isOutflowHeavy ? "Spending is well above income" : `Savings rate is ${formatPercent(savingsRate)}`,
       summary:
         isOutflowHeavy
-          ? `Plaid sandbox activity includes ${formatCurrency(internalTransferTotal)} in transfers and loan-style outflows, which can distort savings rate.`
+          ? `Recent spending was ${formatCurrency(monthlySpending)} against ${formatCurrency(monthlyIncome)} in detected income. Transfers and loan payments are not counted.`
           : savingsRate >= 20
           ? "Your recent income and spending pattern is supporting a strong savings rate."
           : "Reducing flexible spending could improve your score and safe-to-spend buffer.",
@@ -293,9 +290,9 @@ export function summarizeDashboard(accounts: Account[], transactions: Transactio
     insightHighlights,
     metricCopy: {
       currentBalance: cashAccounts.length ? `${cashAccounts.length} cash account${cashAccounts.length === 1 ? "" : "s"}` : "No cash accounts connected yet",
-      monthlySpending: isOutflowHeavy ? "Sandbox outflows are unusually high" : "Based on recent synced transactions",
+      monthlySpending: isOutflowHeavy ? "More than three times your recent income" : "Based on recent synced transactions",
       monthlyIncome: monthlyIncome > 0 ? "Detected from recent inflows" : "No recent income detected",
-      savingsRate: isOutflowHeavy ? "Capped for display due to sandbox data" : "Based on recent income minus spending",
+      savingsRate: isOutflowHeavy ? "Capped at -100% because spending is well above income" : "Based on recent income minus spending",
     },
   };
 }
@@ -440,7 +437,7 @@ export function calculateHealthScore({
     emergencyFundDays,
     subscriptionBurden: currency(subscriptionBurden),
     summary: savingsRateIsExtreme
-      ? "Plaid sandbox data can contain large transfers and loan-style outflows, so WealthLens caps the displayed savings rate while keeping the score grounded in the synced transactions."
+      ? "Your recent spending was more than double your recent income, so WealthLens caps the displayed savings rate at -100%."
       : "WealthLens scores your recent savings momentum, spending consistency, subscription burden, and cash runway from synced account activity.",
     factors: [
       { label: "Savings rate", value: Math.round(savingsComponent * 100) },
